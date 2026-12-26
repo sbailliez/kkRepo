@@ -21,6 +21,7 @@ import static org.mockito.Mockito.when;
 import com.github.klboke.kkrepo.core.RepositoryFormat;
 import com.github.klboke.kkrepo.core.RepositoryType;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreMigrationDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AlpineRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AptRegistryDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AnsibleGalaxyRegistryDao;
@@ -76,6 +77,50 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 class RepositoryServiceTest {
+  @Test
+  void deleteRejectsRepositoriesOnMigrationLockedBlobStoreUntilReleased() {
+    RepositoryRecord existing = repository(1L);
+    StubRepositoryDao repositories = new StubRepositoryDao(existing);
+    RepositoryService service = service(repositories);
+    BlobStoreMigrationDao migrationDao = mock(BlobStoreMigrationDao.class);
+    service.setBlobStoreMigrationDao(migrationDao);
+    when(migrationDao.isStoreLocked(1L)).thenReturn(true);
+
+    ResponseStatusException conflict = assertThrows(
+        ResponseStatusException.class,
+        () -> service.delete(existing.name()));
+    assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+    assertTrue(conflict.getReason() != null && conflict.getReason().contains("locked by an active migration"));
+    assertTrue(repositories.findByName(existing.name()).isPresent());
+
+    when(migrationDao.isStoreLocked(1L)).thenReturn(false);
+    service.delete(existing.name());
+    assertTrue(repositories.findByName(existing.name()).isEmpty());
+  }
+
+  @Test
+  void createRejectsRepositoriesOnMigrationLockedBlobStoreAndAllowsUnlockedBlobStore() {
+    StubRepositoryDao repositories = new StubRepositoryDao();
+    RepositoryService service = service(repositories);
+    BlobStoreMigrationDao migrationDao = mock(BlobStoreMigrationDao.class);
+    service.setBlobStoreMigrationDao(migrationDao);
+    when(migrationDao.isStoreLocked(1L)).thenReturn(true);
+    when(migrationDao.isStoreLocked(2L)).thenReturn(false);
+
+    ResponseStatusException conflict = assertThrows(
+        ResponseStatusException.class,
+        () -> service.create(new CreateCommand("blocked-raw", "raw-hosted", true,
+            "default", true, new HostedSettings("ALLOW", null, null), null, null, null, null, null)));
+    assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+    assertTrue(repositories.findByName("blocked-raw").isEmpty());
+
+    RepositoryView created = service.create(new CreateCommand("allowed-raw", "raw-hosted", true,
+        "v2", true, new HostedSettings("ALLOW", null, null), null, null, null, null, null));
+    assertEquals("allowed-raw", created.name());
+    assertEquals("v2", created.blobStoreName());
+    assertTrue(repositories.findByName("allowed-raw").isPresent());
+  }
+
   @Test
   void streamingSettingDefaultsOffAndSurvivesUpdatesAndReplicaReload() throws Exception {
     var repositories = new StubRepositoryDao(repository(1L));
@@ -3400,6 +3445,13 @@ class RepositoryServiceTest {
 
     private StubBlobStoreDao() {
       super(null, null);
+    }
+
+    @Override
+    public Optional<BlobStoreRecord> findById(long id) {
+      return stores.stream()
+          .filter(store -> store.id().equals(id))
+          .findFirst();
     }
 
     @Override
