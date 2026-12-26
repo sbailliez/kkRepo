@@ -586,6 +586,10 @@ public abstract class PersistenceApiContract {
   @Test
   void baselineContainsTheCompleteSharedLogicalSchema() {
     assertEquals(Set.of(
+        "blob_store_migration_item",
+        "blob_store_migration_job",
+        "blob_store_migration_lock",
+        "blob_store_migration_node",
         "gitlfs_object",
         "gitlfs_upload",
         "ohpm_import_job",
