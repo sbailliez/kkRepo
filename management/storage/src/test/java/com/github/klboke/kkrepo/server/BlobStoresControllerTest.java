@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.argThat;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 
@@ -18,6 +19,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao.BlobSt
 import com.github.klboke.kkrepo.persistence.jdbc.api.StorageStatisticsDao;
 import com.github.klboke.kkrepo.server.statistics.StorageStatisticsService;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreMigrationDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.server.support.dao.BlobStoreDaoAdapter;
 import com.github.klboke.kkrepo.storage.azure.AzureBlobStoreConfig;
@@ -696,6 +698,110 @@ class BlobStoresControllerTest {
     assertEquals(Map.of("message", "400 BAD_REQUEST"), missingReason.getBody());
     assertEquals(HttpStatus.BAD_REQUEST, blankReason.getStatusCode());
     assertEquals(Map.of("message", "400 BAD_REQUEST"), blankReason.getBody());
+  }
+
+  @Test
+  void migrationLockBlocksInternalAndNexusUpdatesUntilReleased() {
+    InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
+    BlobStoresController controller = fileController(dao);
+    BlobStoreMigrationDao migrationDao = mock(BlobStoreMigrationDao.class);
+    controller.setBlobStoreMigrationDao(migrationDao);
+    controller.create(fileRequest("data", "artifacts"));
+    BlobStoreRecord original = dao.findByName("data").orElseThrow();
+    when(migrationDao.isStoreLocked(original.id())).thenReturn(true);
+
+    ResponseStatusException internalConflict = assertThrows(
+        ResponseStatusException.class,
+        () -> controller.update(original.id(), fileRequest("data", "other")));
+    assertEquals(HttpStatus.CONFLICT, internalConflict.getStatusCode());
+    assertTrue(internalConflict.getReason().contains("locked by an active migration"));
+    assertEquals(original, dao.findById(original.id()).orElseThrow());
+
+    ResponseStatusException nexusConflict = assertThrows(
+        ResponseStatusException.class,
+        () -> controller.updateNexusStore("file", "data", Map.of("path", "other")));
+    assertEquals(HttpStatus.CONFLICT, nexusConflict.getStatusCode());
+    assertTrue(nexusConflict.getReason().contains("locked by an active migration"));
+    assertEquals(original, dao.findById(original.id()).orElseThrow());
+
+    when(migrationDao.isStoreLocked(original.id())).thenReturn(false);
+    BlobStoresController.BlobStoreView updated = controller.update(original.id(), fileRequest("data", "other"));
+    assertEquals("other", updated.path());
+    assertEquals("other", dao.findById(original.id()).orElseThrow().attributes().get("path"));
+    assertEquals(HttpStatus.NO_CONTENT,
+        controller.updateNexusStore("file", "data", Map.of("path", "artifacts")).getStatusCode());
+    assertEquals("artifacts", dao.findById(original.id()).orElseThrow().attributes().get("path"));
+  }
+
+  @Test
+  void explicitTypeChangeIsRejectedWithConflict() {
+    InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
+    BlobStoresController controller = fileController(dao);
+    controller.create(fileRequest("data", "artifacts"));
+    BlobStoreRecord original = dao.findByName("data").orElseThrow();
+
+    ResponseStatusException conflict = assertThrows(
+        ResponseStatusException.class,
+        () -> controller.update(original.id(), new BlobStoresController.BlobStoreRequest(
+            "data", "s3", "aws-s3", "https://s3.example.org", "us-east-1", "bucket", "",
+            null, null, null, null)));
+    assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+    assertTrue(conflict.getReason().contains("type cannot be changed"));
+    assertEquals(original, dao.findById(original.id()).orElseThrow());
+  }
+
+  @Test
+  void engineOnlyTypeChangeIsRejectedWithConflict() {
+    InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
+    BlobStoresController controller = fileController(dao);
+    controller.create(fileRequest("data", "artifacts"));
+    BlobStoreRecord original = dao.findByName("data").orElseThrow();
+
+    ResponseStatusException conflict = assertThrows(
+        ResponseStatusException.class,
+        () -> controller.update(original.id(), new BlobStoresController.BlobStoreRequest(
+            "data", null, "aws-s3", "https://s3.example.org", "us-east-1", "bucket", "",
+            null, null, null, null)));
+    assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+    assertTrue(conflict.getReason().contains("type cannot be changed"));
+    assertEquals(original, dao.findById(original.id()).orElseThrow());
+  }
+
+  @Test
+  void azureBlobAliasIsAcceptedWhenUpdatingAzureStore() {
+    InMemoryBlobStoreDao dao = new InMemoryBlobStoreDao();
+    BlobStoresController controller = azureController(dao);
+    controller.create(new BlobStoresController.BlobStoreRequest(
+        "azure-store", "azure", null, null, null, "artifacts", "", null,
+        null, null, null, null, null, null, null,
+        "myaccount", "artifacts", "account-key", "key-1", null, null, null, null, null));
+    BlobStoreRecord original = dao.findByName("azure-store").orElseThrow();
+
+    BlobStoresController.BlobStoreView updated = controller.update(
+        original.id(),
+        new BlobStoresController.BlobStoreRequest(
+            "azure-store", "azure-blob", null, null, null, "artifacts", "team", null,
+            null, null, null, null, null, null, null,
+            "myaccount", "artifacts", "account-key", "", null, null, null, null, null));
+    assertEquals("azure", updated.type());
+    assertEquals("team", updated.prefix());
+    assertEquals("key-1", dao.findById(original.id()).orElseThrow().attributes().get("accountKey"));
+  }
+
+  private BlobStoresController fileController(InMemoryBlobStoreDao dao) {
+    FileStorageProperties fileProperties = new FileStorageProperties();
+    fileProperties.setBaseDir(tempDir.toString());
+    FileBlobStorageFactory fileFactory = new FileBlobStorageFactory(fileProperties);
+    FileBlobStorePathValidator pathValidator = new FileBlobStorePathValidator();
+    return new BlobStoresController(
+        dao,
+        null,
+        new FileBlobStoreAdmin(pathValidator, fileFactory),
+        fileFactory,
+        pathValidator,
+        new S3StorageProperties(),
+        null,
+        new MockEnvironment());
   }
 
   private static BlobStoresController.BlobStoreRequest fileRequest(String name, String path) {
