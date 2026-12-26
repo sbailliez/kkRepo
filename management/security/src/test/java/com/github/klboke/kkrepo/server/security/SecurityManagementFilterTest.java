@@ -28,6 +28,70 @@ class SecurityManagementFilterTest {
 
   @ParameterizedTest
   @CsvSource({
+      "GET, /internal/blob-stores/migrations",
+      "GET, /internal/blob-stores/migrations/",
+      "GET, /internal/blob-stores/migrations/1",
+      "GET, /internal/blob-stores/migrations/1/report",
+      "GET, /internal/blob-stores/migrations/1/items",
+      "POST, /internal/blob-stores/migrations/preflight",
+      "POST, /internal/blob-stores/migrations",
+      "POST, /internal/blob-stores/migrations/1/pause",
+      "POST, /internal/blob-stores/migrations/1/resume",
+      "POST, /internal/blob-stores/migrations/1/retry",
+      "POST, /internal/blob-stores/migrations/1/verify",
+      "POST, /internal/blob-stores/migrations/1/rollback",
+      "POST, /internal/blob-stores/migrations/1/cleanup",
+      "PATCH, /internal/blob-stores/migrations/1/limits",
+      "GET, /internal/%62lob-stores/migrations",
+      "GET, /internal/blob-stores/%6digrations",
+      "POST, /internal/blob-stores;x/migrations/preflight"
+  })
+  void blobStoreMigrationEndpointsRequireAdminWildcardPermission(String method, String path) throws Exception {
+    var authentication = new StubAuthenticationService(Optional.of(subject("blobstore-operator")));
+    RecordingSecurityService blobStoreOnly = new RecordingSecurityService(AccessDecision.deny("admin only")) {
+      @Override
+      public AccessDecision decide(PermissionSubject subject, String requested) {
+        super.decide(subject, requested);
+        return requested.startsWith("nexus:blobstores:")
+            ? AccessDecision.allow() : AccessDecision.deny("admin only");
+      }
+    };
+    var deniedResponse = new ResponseState();
+    var deniedChain = new ChainState();
+    filter(authentication, blobStoreOnly, false)
+        .doFilter(request(method, path), deniedResponse.proxy(), deniedChain);
+    assertEquals("nexus:*", blobStoreOnly.requestedPermission);
+    assertEquals(403, deniedResponse.status);
+    assertEquals(0, deniedChain.calls);
+
+    RecordingSecurityService admin = new RecordingSecurityService(AccessDecision.allow());
+    var allowedResponse = new ResponseState();
+    var allowedChain = new ChainState();
+    filter(new StubAuthenticationService(Optional.of(subject("admin"))), admin, false)
+        .doFilter(request(method, path), allowedResponse.proxy(), allowedChain);
+    assertEquals("nexus:*", admin.requestedPermission);
+    assertEquals(0, allowedResponse.status);
+    assertEquals(1, allowedChain.calls);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "GET, /internal/blob-stores/migrations",
+      "POST, /internal/blob-stores/migrations"
+  })
+  void blobStoreMigrationEndpointsRejectUnauthenticatedCallers(String method, String path) throws Exception {
+    var security = new RecordingSecurityService(AccessDecision.allow());
+    var response = new ResponseState();
+    var chain = new ChainState();
+    filter(new StubAuthenticationService(Optional.empty()), security, false)
+        .doFilter(request(method, path), response.proxy(), chain);
+    assertEquals(401, response.status);
+    assertEquals(0, chain.calls);
+    assertEquals(0, security.decisions);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
       "GET, /internal/security/scanning/summary, nexus:security-scanning:read",
       "GET, /internal/security/scanning/findings, nexus:security-scanning:read",
       "GET, /internal/security/scanning/sboms/1, nexus:security-scanning:read",
