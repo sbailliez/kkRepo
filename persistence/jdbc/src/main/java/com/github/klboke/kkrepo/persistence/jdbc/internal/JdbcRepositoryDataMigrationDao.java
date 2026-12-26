@@ -667,9 +667,30 @@ public class JdbcRepositoryDataMigrationDao implements com.github.klboke.kkrepo.
   public void refreshRepositoryProgress(long repositoryJobId) {
     // Completed assets already updated the counters. Check for outstanding work
     // with the (repository_job_id, status, id) index instead of counting every row.
-    if (!hasAssets(repositoryJobId, ASSET_PENDING) && !hasAssets(repositoryJobId, ASSET_MIGRATING)) {
+    if (!hasOutstandingAssets(repositoryJobId)) {
       reconcileRepositoryProgress(repositoryJobId);
     }
+  }
+
+  @Override
+  public boolean hasOutstandingAssets(long repositoryJobId) {
+    return hasAssets(repositoryJobId, ASSET_PENDING) || hasAssets(repositoryJobId, ASSET_MIGRATING);
+  }
+
+  @Override
+  public List<String> listYumMavenMetadataPaths(long repositoryJobId) {
+    return jdbcTemplate.queryForList("""
+        SELECT source_path FROM repository_data_migration_asset
+        WHERE repository_job_id = ? AND source_path LIKE '%maven-metadata.xml%'
+        """, String.class, repositoryJobId);
+  }
+
+  @Override
+  public void failMigratedAsset(long repositoryJobId, String sourcePath, String error) {
+    jdbcTemplate.update("""
+        UPDATE repository_data_migration_asset SET status = 'failed', last_error = ?
+        WHERE repository_job_id = ? AND source_path_hash = ? AND status = 'migrated'
+        """, truncate(error), repositoryJobId, HashColumns.pathHash(sourcePath));
   }
 
   private boolean hasAssets(long repositoryJobId, String status) {

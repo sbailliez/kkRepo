@@ -16,13 +16,17 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.model.MigrationJobRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationAssetRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.RepositoryDataMigrationRepositoryRecord;
 import com.github.klboke.kkrepo.persistence.jdbc.api.PersistenceHashes;
+import com.github.klboke.kkrepo.server.transaction.TransientTransactionRetry;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Instant;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -61,6 +65,7 @@ class RepositoryDataMigrationWorker {
   private final RepositoryDataMigrationService migrationService;
   private final RepositoryDataMigrationWriter writer;
   private final TransactionTemplate transactionTemplate;
+  private final TransientTransactionRetry transactionRetry;
   private final ExecutorService executor;
   private final ExecutorService triggerExecutor;
   private final Set<String> runningTriggers = ConcurrentHashMap.newKeySet();
@@ -71,13 +76,15 @@ class RepositoryDataMigrationWorker {
       RepositoryDataMigrationDao migrationDao,
       RepositoryDataMigrationService migrationService,
       RepositoryDataMigrationWriter writer,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      TransientTransactionRetry transactionRetry) {
     this.objectMapper = objectMapper;
     this.migrationJobDao = migrationJobDao;
     this.migrationDao = migrationDao;
     this.migrationService = migrationService;
     this.writer = writer;
     this.transactionTemplate = new TransactionTemplate(transactionManager);
+    this.transactionRetry = transactionRetry;
     this.executor = Executors.newFixedThreadPool(MAX_CONCURRENCY, threadFactory("repository-data-migration-"));
     this.triggerExecutor = Executors.newCachedThreadPool(threadFactory("repository-data-migration-trigger-"));
   }
@@ -118,7 +125,7 @@ class RepositoryDataMigrationWorker {
     for (var repository : migrationDao.listRepositories(migrationJobId)) {
       if (RepositoryDataMigrationDao.REPOSITORY_MIGRATING.equals(repository.status())
           || RepositoryDataMigrationDao.REPOSITORY_READY.equals(repository.status())) {
-        migrationDao.refreshRepositoryProgress(repository.id());
+        refreshRepositoryProgress(repository.id());
       }
     }
     migrationService.refreshJobSummary(migrationJobId);
@@ -194,17 +201,27 @@ class RepositoryDataMigrationWorker {
     }
     List<byte[]> immutablePaths = new ArrayList<>(records.size());
     Map<ByteBuffer, ExpectedContent> expected = new LinkedHashMap<>();
-    boolean hostedYum = repositoryJob.format() == RepositoryFormat.YUM
-        && "HOSTED".equalsIgnoreCase(optionString(repositoryJob, "sourceType"));
+    Set<String> yumMetadata = new LinkedHashSet<>();
+    boolean hostedYum = isHostedYum(repositoryJob);
     for (var record : records) {
       if (!RepositoryDataMigrationPaths.requiresRefresh(repositoryJob.format(), record.sourcePath())) {
         immutablePaths.add(record.sourcePathHash());
       } else if (hostedYum) {
         ExpectedContent content = yumBlobContent(record);
-        if (content != null) expected.put(ByteBuffer.wrap(record.sourcePathHash()), content);
+        if (content != null) {
+          expected.put(ByteBuffer.wrap(record.sourcePathHash()), content);
+          yumMetadata.add(record.sourcePath());
+        }
       }
     }
-    boolean stored = transactionTemplate.execute(status -> {
+    // Equal files can still be a pair that was copied while the source replaced it. Import one file of the pair
+    // again, so that the package run repairs the checksum.
+    Map<String, List<String>> yumFiles = yumFilesByDocument(yumMetadata);
+    for (var outdated : writer.findOutdatedYumChecksums(repositoryJob.targetRepositoryId(), yumMetadata)) {
+      String path = yumFileToImport(outdated.checksum().path(), yumFiles);
+      expected.remove(ByteBuffer.wrap(PersistenceHashes.pathHash(path)));
+    }
+    boolean stored = transactionRetry.execute("Store discovery page for " + repositoryJob.sourceRepositoryName(), () -> {
       long target = repositoryJob.targetRepositoryId();
       Map<ByteBuffer, TargetAssetRef> existingTargets = migrationDao.findTargetAssetsByPathHash(target, immutablePaths);
       if (!expected.isEmpty()) {
@@ -281,7 +298,7 @@ class RepositoryDataMigrationWorker {
         }
         changed.add(asset.asset().repositoryJobId());
         if (++completed == width) {
-          changed.forEach(migrationDao::refreshRepositoryProgress);
+          changed.forEach(this::refreshRepositoryProgress);
           changed.clear();
           migrationService.refreshJobSummary(jobId);
           completed = 0;
@@ -292,28 +309,77 @@ class RepositoryDataMigrationWorker {
           next = claim(jobId, width - active.size());
         }
       }
-      changed.forEach(migrationDao::refreshRepositoryProgress);
+      changed.forEach(this::refreshRepositoryProgress);
     } finally {
       active.keySet().forEach(task -> task.cancel(true));
     }
   }
 
+  // Repair the Yum checksums after the last download and before the repository can be finished.
+  private void refreshRepositoryProgress(long repositoryJobId) {
+    if (migrationDao.hasOutstandingAssets(repositoryJobId)) return;
+    migrationDao.findRepositoryJob(repositoryJobId).filter(RepositoryDataMigrationWorker::isHostedYum)
+        .ifPresent(job -> repairYumChecksums(job, migrationDao.listYumMavenMetadataPaths(repositoryJobId)));
+    migrationDao.refreshRepositoryProgress(repositoryJobId);
+  }
+
+  // A file that cannot be repaired is a failed asset. The job shows it, and a retry imports it again.
+  private void repairYumChecksums(RepositoryDataMigrationRepositoryRecord job, List<String> paths) {
+    Map<String, List<String>> files = yumFilesByDocument(paths);
+    if (files.isEmpty()) return;
+    Map<String, Exception> failures;
+    try {
+      failures = writer.repairYumChecksums(job.targetRepositoryId(), files.keySet());
+    } catch (RuntimeException e) {
+      failures = Map.of(files.keySet().iterator().next(), e);
+    }
+    failures.forEach((path, failure) -> {
+      log.warn("Yum checksum repair failed for repo={} path={}", job.targetRepositoryName(), path, failure);
+      migrationDao.failMigratedAsset(job.id(), yumFileToImport(path, files), errorSummary(failure));
+    });
+  }
+
+  private static boolean isHostedYum(RepositoryDataMigrationRepositoryRecord job) {
+    return job.format() == RepositoryFormat.YUM && "HOSTED".equalsIgnoreCase(optionString(job, "sourceType"));
+  }
+
+  private static Map<String, List<String>> yumFilesByDocument(Collection<String> paths) {
+    return paths.stream().filter(path -> RepositoryDataMigrationPaths.yumMavenMetadataDocument(path) != null)
+        .collect(Collectors.groupingBy(RepositoryDataMigrationPaths::yumMavenMetadataDocument));
+  }
+
+  // The job does not always contain the file itself, because the target can have more files than the source.
+  private static String yumFileToImport(String path, Map<String, List<String>> filesByDocument) {
+    String document = RepositoryDataMigrationPaths.yumMavenMetadataDocument(path);
+    List<String> files = filesByDocument.get(document);
+    return files.contains(path) ? path : files.contains(document) ? document : files.getFirst();
+  }
+
   private void migrateOne(AssetClaim claim, NexusRestClient client, boolean checksumValidation) {
     try {
       if (!shouldMigrateSourceAsset(claim.repositoryFormat(), claim.asset().sourcePath())) {
-        migrationDao.markAssetMigrated(claim, null, null, null);
+        recordCompletion(claim, () -> migrationDao.markAssetMigrated(claim, null, null, null));
         return;
       }
       RepositoryDataMigrationWriter.WriteResult result = downloadAndWrite(claim, client, checksumValidation);
-      migrationDao.markAssetMigrated(claim,
+      recordCompletion(claim, () -> migrationDao.markAssetMigrated(claim,
           result.componentId(),
           result.assetId(),
-          result.assetBlobId());
+          result.assetBlobId()));
     } catch (Exception e) {
       log.warn("repository data asset migration failed for repo={} path={}",
           claim.sourceRepositoryName(), claim.asset().sourcePath(), e);
-      migrationDao.markAssetFailed(claim, MAX_ATTEMPTS, errorSummary(e));
+      recordCompletion(claim, () -> migrationDao.markAssetFailed(claim, MAX_ATTEMPTS, errorSummary(e)));
     }
+  }
+
+  // The file is already stored. A deadlock on its foreign keys must not send the item back to the queue,
+  // where it stays until its lease expires and nothing starts the job again.
+  private void recordCompletion(AssetClaim claim, Runnable update) {
+    transactionRetry.retryTransaction("Record migration result for asset " + claim.asset().id(), () -> {
+      update.run();
+      return null;
+    });
   }
 
   private RepositoryDataMigrationWriter.WriteResult downloadAndWrite(
@@ -372,6 +438,12 @@ class RepositoryDataMigrationWorker {
     }
     if (claim.repositoryFormat() == RepositoryFormat.RUBYGEMS
         && isRubygemsDependencyIndex(claim.asset().sourcePath())) {
+      return false;
+    }
+    // The source can publish a new version after discovery.
+    if (claim.asset().format() == RepositoryFormat.YUM
+        && claim.asset().sourcePath().equals(
+            RepositoryDataMigrationPaths.yumMavenMetadataDocument(claim.asset().sourcePath()))) {
       return false;
     }
     return true;

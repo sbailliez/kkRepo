@@ -89,6 +89,15 @@ public interface RepositoryDataMigrationDao {
 
   void refreshRepositoryProgress(long repositoryJobId);
 
+  /** True if an asset of the repository is pending or a worker has it. */
+  boolean hasOutstandingAssets(long repositoryJobId);
+
+  /** The discovered paths that contain maven-metadata.xml. Reads all assets of the repository job one time. */
+  List<String> listYumMavenMetadataPaths(long repositoryJobId);
+
+  /** Reports an asset that was imported, but whose content is not correct on the target. */
+  void failMigratedAsset(long repositoryJobId, String sourcePath, String error);
+
   default MigrationJobProgress jobProgress(long migrationJobId) {
     return progress(listRepositories(migrationJobId));
   }
