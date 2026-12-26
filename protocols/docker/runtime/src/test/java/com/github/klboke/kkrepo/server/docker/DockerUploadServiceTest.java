@@ -176,7 +176,7 @@ class DockerUploadServiceTest {
         .thenReturn(Optional.empty());
     when(patch.uploads.nextChunkIndex("one")).thenReturn(0);
     doThrow(new IllegalStateException("lost acknowledgement")).when(patch.uploads)
-        .appendChunk(eq("one"), eq(0), eq(0L), eq(2L), any(), eq(patch.ref.objectKey()), any(), eq(3L), eq(3L));
+        .appendChunk(eq("one"), eq(patch.runtime.blobStoreId()), eq(0), eq(0L), eq(2L), any(), eq(patch.ref.objectKey()), any(), eq(3L), eq(3L));
     when(patch.storage.putFile(any(), any(), any(), eq(patch.digest.hex()))).thenReturn(patch.ref);
     when(patch.assets.hasLiveBlobForObjectKeyHash(1L, PersistenceHashes.objectKeyHash(patch.ref.objectKey())))
         .thenReturn(true);
@@ -231,7 +231,7 @@ class DockerUploadServiceTest {
           Map.of(DockerUploadDao.PROMOTABLE_CHUNK, ref.objectKey()))));
       when(uploads.nextChunkIndex("one")).thenReturn(1);
       when(uploads.listChunks("one")).thenReturn(List.of(new DockerUploadChunkRecord(
-          1L, "one", 0, 0L, 2L, "blob://test/" + ref.objectKey(), ref.objectKey(), digest.hex(), 3L, Instant.now())));
+          1L, "one", runtime.blobStoreId(), 0, 0L, 2L, "blob://test/" + ref.objectKey(), ref.objectKey(), digest.hex(), 3L, Instant.now())));
       when(assets.insertBlobOrFindExisting(any())).thenAnswer(call ->
           call.getArgument(0, AssetBlobRecord.class).withId(300L));
       when(assets.tryInsertAsset(any())).thenReturn(OptionalLong.of(200L));
@@ -280,10 +280,11 @@ class DockerUploadServiceTest {
           invocation.getArgument(5),
           invocation.getArgument(6),
           invocation.getArgument(7),
+          invocation.getArgument(8),
           Instant.now()));
       return null;
     }).when(uploadDao).appendChunk(
-        eq("upload-1"), eq(0), eq(0L), eq(2L), any(), any(), any(), eq(3L), eq(3L));
+        eq("upload-1"), eq(runtime.blobStoreId()), eq(0), eq(0L), eq(2L), any(), any(), any(), eq(3L), eq(3L));
     when(blobStore.putVerifiedBlob(
         eq(runtime),
         eq(digest),
@@ -347,10 +348,11 @@ class DockerUploadServiceTest {
           invocation.getArgument(5),
           invocation.getArgument(6),
           invocation.getArgument(7),
+          invocation.getArgument(8),
           Instant.now()));
       return null;
     }).when(uploadDao).appendChunk(
-        eq("upload-2"), anyInt(), anyLong(), anyLong(),
+        eq("upload-2"), eq(runtime.blobStoreId()), anyInt(), anyLong(), anyLong(),
         any(), any(), any(), anyLong(), anyLong());
     when(blobStore.putVerifiedBlob(
         eq(runtime),
@@ -472,7 +474,7 @@ class DockerUploadServiceTest {
 
     assertEquals(DockerErrorCode.BLOB_UPLOAD_INVALID, thrown.code());
     assertEquals(416, thrown.status());
-    verify(uploadDao, never()).appendChunk(any(), eq(0), eq(0L), eq(2L), any(), any(), any(), eq(3L), eq(3L));
+    verify(uploadDao, never()).appendChunk(any(), any(), eq(0), eq(0L), eq(2L), any(), any(), any(), eq(3L), eq(3L));
   }
 
   @Test

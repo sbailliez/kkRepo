@@ -143,6 +143,13 @@ public class JdbcBlobStoreDao implements com.github.klboke.kkrepo.persistence.jd
         .findFirst();
   }
 
+  @Override
+  public Optional<BlobStoreRecord> lockById(long id) {
+    return jdbcTemplate.query("SELECT * FROM blob_store WHERE id = ? FOR UPDATE", rowMapper, id)
+        .stream()
+        .findFirst();
+  }
+
   public Optional<BlobStoreRecord> findByName(String name) {
     return jdbcTemplate.query("SELECT * FROM blob_store WHERE name = ?", rowMapper, name)
         .stream()
@@ -167,14 +174,21 @@ public class JdbcBlobStoreDao implements com.github.klboke.kkrepo.persistence.jd
         .isEmpty()) {
       return DeleteResult.NOT_FOUND;
     }
+    if (hasReference("blob_store_migration_lock", id)) return DeleteResult.MIGRATION_IN_PROGRESS;
     if (hasReference("repository", id)) return DeleteResult.REPOSITORY_IN_USE;
     // Include soft-deleted blobs: registered objects may still need garbage collection.
     if (hasReference("asset_blob", id)) return DeleteResult.BLOBS_REMAIN;
-    // pub_upload_session has ON DELETE SET NULL; guard it explicitly to retain its identity.
-    if (hasReference("pub_upload_session", id) || hasReference("gitlfs_upload", id)) {
+    // pub_upload_session has ON DELETE SET NULL; only active sessions block deletion.
+    if (hasActivePubUploads(id) || hasReference("gitlfs_upload", id) || hasReference("docker_upload_chunk", id)) {
       return DeleteResult.UPLOADS_IN_PROGRESS;
     }
     return deleteById(id) == 1 ? DeleteResult.DELETED : DeleteResult.NOT_FOUND;
+  }
+
+  private boolean hasActivePubUploads(long id) {
+    return !jdbcTemplate.queryForList(
+        "SELECT 1 FROM pub_upload_session WHERE blob_store_id = ? AND status IN ('NEW', 'UPLOADED') LIMIT 1",
+        Integer.class, id).isEmpty();
   }
 
   private boolean hasReference(String table, long id) {

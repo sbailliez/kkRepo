@@ -19,6 +19,17 @@ public interface MigrationPersistenceDialect {
   /** Timestamp of a lease timeout, given the age in seconds as one bind parameter. */
   String leaseCutoff();
 
+  /** Timestamp of a future instant, given the offset in seconds as one bind parameter. */
+  default String leaseExpiry() {
+    return "CURRENT_TIMESTAMP(3) + (? * INTERVAL '1 second')";
+  }
+
+  /** Idempotent INSERT ... SELECT enqueuing live blobs from asset_blob into blob_store_migration_item. */
+  String enqueueBlobStoreMigrationItemsSql();
+
+  /** Idempotent upsert for blob_store_migration_node heartbeat rows. */
+  String upsertBlobStoreMigrationNodeSql();
+
   void upsertDiscoveredAssets(JdbcOperations jdbc, List<DiscoveredAsset> assets);
 
   record DiscoveredAsset(

@@ -106,6 +106,15 @@ public final class S3BlobStorage implements BlobStorage {
           RequestBody.empty()));
       return digests;
     }
+    if (target.size() <= com.github.klboke.kkrepo.core.VerifiedBlobReader.PART_BYTES) {
+      byte[] part = reader.nextPart();
+      var digests = reader.finish();
+      clients.call(c -> c.putObject(PutObjectRequest.builder().bucket(target.bucket()).key(target.objectKey())
+          .contentType("application/octet-stream").contentLength((long) part.length)
+          .metadata(Map.of("sha256", target.sha256())).build(),
+          RequestBody.fromBytes(part)));
+      return digests;
+    }
     String uploadId = clients.call(c -> c.createMultipartUpload(
         software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest.builder()
             .bucket(target.bucket()).key(target.objectKey()).contentType("application/octet-stream")

@@ -95,23 +95,30 @@ class DockerUploadCleanupWorker {
   }
 
   private boolean deleteChunks(DockerUploadSessionRecord session, List<DockerUploadChunkRecord> chunks) {
-    RepositoryRuntime runtime = runtimeRegistry.resolveById(session.repositoryId()).orElse(null);
-    if (runtime == null || runtime.blobStoreId() == null) {
-      log.warn("Skipping Docker upload session cleanup until repository runtime is available: uuid={} repositoryId={}",
-          session.uuid(), session.repositoryId());
-      return false;
-    }
-    BlobStorage storage;
-    try {
-      storage = blobStorageRegistry.forBlobStoreId(runtime.blobStoreId());
-    } catch (RuntimeException e) {
-      log.warn("Skipping Docker upload session cleanup until blob store is available: uuid={} blobStoreId={}",
-          session.uuid(), runtime.blobStoreId(), e);
-      return false;
-    }
+    RepositoryRuntime runtime = null;
     for (DockerUploadChunkRecord chunk : chunks) {
       if (chunk.blobRef() == null || chunk.objectKey() == null) {
         continue;
+      }
+      Long storeId = chunk.blobStoreId();
+      if (storeId == null) {
+        if (runtime == null) {
+          runtime = runtimeRegistry.resolveById(session.repositoryId()).orElse(null);
+        }
+        if (runtime == null || runtime.blobStoreId() == null) {
+          log.warn("Skipping Docker upload session cleanup until repository runtime is available: uuid={} repositoryId={}",
+              session.uuid(), session.repositoryId());
+          return false;
+        }
+        storeId = runtime.blobStoreId();
+      }
+      BlobStorage storage;
+      try {
+        storage = blobStorageRegistry.forBlobStoreId(storeId);
+      } catch (RuntimeException e) {
+        log.warn("Skipping Docker upload session cleanup until blob store is available: uuid={} blobStoreId={}",
+            session.uuid(), storeId, e);
+        return false;
       }
       try {
         BlobReference reference = BlobReferenceCodec.reference(

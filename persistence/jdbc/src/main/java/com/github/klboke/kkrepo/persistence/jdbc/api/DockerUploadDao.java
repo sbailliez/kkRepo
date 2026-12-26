@@ -17,6 +17,7 @@ public interface DockerUploadDao {
 
   void appendChunk(
       String uuid,
+      Long blobStoreId,
       int chunkIndex,
       long startOffset,
       long endOffset,
@@ -25,6 +26,19 @@ public interface DockerUploadDao {
       String sha256,
       long size,
       long nextOffset);
+
+  default void appendChunk(
+      String uuid,
+      int chunkIndex,
+      long startOffset,
+      long endOffset,
+      String blobRef,
+      String objectKey,
+      String sha256,
+      long size,
+      long nextOffset) {
+    appendChunk(uuid, null, chunkIndex, startOffset, endOffset, blobRef, objectKey, sha256, size, nextOffset);
+  }
 
   List<DockerUploadChunkRecord> listChunks(String uuid);
 

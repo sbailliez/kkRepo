@@ -107,10 +107,17 @@ public class RepositoryService implements RepositoryQueries {
   private static final Set<String> RAW_CONTENT_DISPOSITIONS = Set.of("INLINE", "ATTACHMENT");
 
   private RoutingRuleService routingRules;
+  private com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreMigrationDao blobStoreMigrationDao;
 
   @Autowired
   void setRoutingRules(RoutingRuleService routingRules) {
     this.routingRules = routingRules;
+  }
+
+  @Autowired(required = false)
+  void setBlobStoreMigrationDao(
+      com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreMigrationDao blobStoreMigrationDao) {
+    this.blobStoreMigrationDao = blobStoreMigrationDao;
   }
 
   private final RepositoryDao repositoryDao;
@@ -737,10 +744,15 @@ public class RepositoryService implements RepositoryQueries {
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public void delete(String name, Long expectedId) {
-    RepositoryRecord existing = repositoryDao.findByName(name)
+    RepositoryRecord existing = repositoryDao.lockByName(name)
         .orElseThrow(() -> new RepositoryNotFoundException(name));
     if (expectedId != null && !expectedId.equals(existing.id())) {
       throw new RepositoryNotFoundException(name);
+    }
+    if (blobStoreMigrationDao != null && existing.blobStoreId() != null
+        && blobStoreMigrationDao.isStoreLocked(existing.blobStoreId())) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT,
+          "Repository '" + name + "' uses a blob store locked by an active migration");
     }
     List<RepositoryRecord> groups = repositoryDao.listGroupsContaining(existing.id());
     if (!groups.isEmpty()) {

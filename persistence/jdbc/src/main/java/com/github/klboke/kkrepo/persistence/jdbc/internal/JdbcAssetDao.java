@@ -1024,6 +1024,99 @@ public class JdbcAssetDao implements com.github.klboke.kkrepo.persistence.jdbc.a
     return count != null && count > 0;
   }
 
+  @Override
+  public boolean hasAnyBlobForObjectKeyHash(long blobStoreId, byte[] objectKeyHash) {
+    Long count = jdbcTemplate.queryForObject("""
+        SELECT COUNT(*)
+        FROM asset_blob
+        WHERE blob_store_id = ?
+          AND object_key_hash = ?
+        """, Long.class, blobStoreId, objectKeyHash);
+    return count != null && count > 0;
+  }
+
+  @Override
+  public List<AssetBlobRecord> listLiveBlobsPageByStore(long blobStoreId, long afterBlobId, int limit) {
+    return jdbcTemplate.query("""
+        SELECT *
+        FROM asset_blob
+        WHERE blob_store_id = ?
+          AND deleted_at IS NULL
+          AND id > ?
+        ORDER BY id
+        LIMIT ?
+        """, blobRowMapper, blobStoreId, afterBlobId, Math.max(1, limit));
+  }
+
+  @Override
+  public BlobStoreBlobStats summarizeBlobsByStore(long blobStoreId, long maxVerifiedBytes) {
+    return jdbcTemplate.queryForObject("""
+        SELECT
+          SUM(CASE WHEN b.deleted_at IS NULL THEN 1 ELSE 0 END) AS live_blobs,
+          COALESCE(SUM(CASE WHEN b.deleted_at IS NULL THEN b.size ELSE 0 END), 0) AS live_bytes,
+          SUM(CASE WHEN b.deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS deleted_blobs,
+          SUM(CASE WHEN b.deleted_at IS NULL AND (b.sha256 IS NULL OR LENGTH(TRIM(b.sha256)) <> 64) THEN 1 ELSE 0 END) AS bad_sha_blobs,
+          SUM(CASE WHEN b.deleted_at IS NULL AND b.size > ? THEN 1 ELSE 0 END) AS oversized_blobs,
+          SUM(CASE WHEN b.deleted_at IS NULL AND NOT EXISTS (
+            SELECT 1 FROM asset a WHERE a.asset_blob_id = b.id
+          ) THEN 1 ELSE 0 END) AS non_asset_blobs
+        FROM asset_blob b
+        WHERE b.blob_store_id = ?
+        """, (rs, rowNum) -> new BlobStoreBlobStats(
+            rs.getLong("live_blobs"),
+            rs.getLong("live_bytes"),
+            rs.getLong("deleted_blobs"),
+            rs.getLong("bad_sha_blobs"),
+            rs.getLong("oversized_blobs"),
+            rs.getLong("non_asset_blobs")),
+        maxVerifiedBytes, blobStoreId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean relocateLiveBlob(
+      long blobId,
+      long expectedStoreId,
+      byte[] expectedObjectKeyHash,
+      long newStoreId,
+      String newBlobRef,
+      byte[] newBlobRefHash,
+      String newObjectKey,
+      byte[] newObjectKeyHash,
+      String resolvedSha256) {
+    int updated = jdbcTemplate.update("""
+        UPDATE asset_blob
+        SET blob_store_id = ?,
+            blob_ref = ?,
+            blob_ref_hash = ?,
+            object_key = ?,
+            object_key_hash = ?,
+            sha256 = COALESCE(?, sha256)
+        WHERE id = ?
+          AND blob_store_id = ?
+          AND object_key_hash = ?
+          AND deleted_at IS NULL
+        """,
+        newStoreId,
+        newBlobRef,
+        newBlobRefHash,
+        newObjectKey,
+        newObjectKeyHash,
+        resolvedSha256,
+        blobId,
+        expectedStoreId,
+        expectedObjectKeyHash);
+    return updated == 1;
+  }
+
+  @Override
+  public List<Long> findRepositoryIdsReferencingBlob(long blobId) {
+    return jdbcTemplate.queryForList(
+        "SELECT DISTINCT repository_id FROM asset WHERE asset_blob_id = ? ORDER BY repository_id",
+        Long.class,
+        blobId);
+  }
+
   private int restoreBlobIfDeleted(long assetBlobId) {
     return jdbcTemplate.update("""
         UPDATE asset_blob

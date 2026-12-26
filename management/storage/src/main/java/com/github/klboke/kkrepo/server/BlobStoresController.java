@@ -1,6 +1,7 @@
 package com.github.klboke.kkrepo.server;
 
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreMigrationDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.model.BlobStoreRecord;
 import com.github.klboke.kkrepo.server.catalog.NexusFields;
 import com.github.klboke.kkrepo.server.runtime.BlobStorageRegistry;
@@ -38,6 +39,8 @@ import org.springframework.core.env.Environment;
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -69,6 +72,18 @@ public class BlobStoresController {
   private final Environment environment;
   private StorageStatisticsService statistics;
   private BlobStoreDeletionService deletionService;
+  private BlobStoreMigrationDao blobStoreMigrationDao;
+  private TransactionTemplate transactions;
+
+  @Autowired(required = false)
+  void setBlobStoreMigrationDao(BlobStoreMigrationDao blobStoreMigrationDao) {
+    this.blobStoreMigrationDao = blobStoreMigrationDao;
+  }
+
+  @Autowired(required = false)
+  void setTransactionManager(PlatformTransactionManager transactionManager) {
+    this.transactions = transactionManager == null ? null : new TransactionTemplate(transactionManager);
+  }
 
   @Autowired
   void setStorageStatistics(StorageStatisticsService statistics) {
@@ -161,18 +176,26 @@ public class BlobStoresController {
 
   @PutMapping("/internal/blob-stores/{id}")
   public BlobStoreView update(@PathVariable("id") long id, @RequestBody BlobStoreRequest request) {
-    BlobStoreRecord existing = blobStoreDao.findById(id)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Blob store not found"));
-    BlobStoreRecord updated = NexusBlobStores.withQuota(toUpdateRecord(existing, request), NexusBlobStores.quota(existing));
-    updateStore(updated);
-    BlobStoreRecord stored = blobStoreDao.findById(id).orElseThrow();
+    BlobStoreRecord stored = updateWithLock(() -> {
+      BlobStoreRecord existing = blobStoreDao.lockById(id)
+          .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Blob store not found"));
+      guardUpdateAllowed(existing, request.type());
+      BlobStoreRecord updated = NexusBlobStores.withQuota(toUpdateRecord(existing, request), NexusBlobStores.quota(existing));
+      persistUpdatedStore(updated);
+      return blobStoreDao.findById(id).orElseThrow();
+    });
+    refreshBlobStoreCatalog();
     return toView(stored, summary(stored), isConfigured(stored), "database");
   }
 
-  private void updateStore(BlobStoreRecord updated) {
+  private void persistUpdatedStore(BlobStoreRecord updated) {
     validateFileRecord(updated);
     validateAzureRecord(updated);
     blobStoreDao.updateById(updated);
+  }
+
+  private void updateStore(BlobStoreRecord updated) {
+    persistUpdatedStore(updated);
     refreshBlobStoreCatalog();
   }
 
@@ -251,12 +274,49 @@ public class BlobStoresController {
   @PutMapping("/service/rest/v1/blobstores/{type}/{name}")
   public ResponseEntity<Void> updateNexusStore(@PathVariable("type") String type,
       @PathVariable("name") String name, @RequestBody Map<String, Object> body) {
-    var existing = namedStore(type, name);
-    var input = new NexusFields(body);
-    var request = NexusBlobStores.request(type, name, input, true);
-    var updated = toUpdateRecord(existing, request);
-    updateStore(NexusBlobStores.withQuota(updated, NexusBlobStores.requestQuota(input)));
+    updateWithLock(() -> {
+      var candidate = namedStore(type, name);
+      var existing = blobStoreDao.lockById(candidate.id())
+          .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Blob store not found"));
+      guardUpdateAllowed(existing, type);
+      var input = new NexusFields(body);
+      var request = NexusBlobStores.request(type, name, input, true);
+      var updated = toUpdateRecord(existing, request);
+      persistUpdatedStore(NexusBlobStores.withQuota(updated, NexusBlobStores.requestQuota(input)));
+      return existing;
+    });
+    refreshBlobStoreCatalog();
     return ResponseEntity.noContent().build();
+  }
+
+  private BlobStoreRecord updateWithLock(java.util.function.Supplier<BlobStoreRecord> action) {
+    if (transactions == null) {
+      return action.get();
+    }
+    return transactions.execute(status -> action.get());
+  }
+
+  private void guardUpdateAllowed(BlobStoreRecord existing, String requestedType) {
+    if (blobStoreMigrationDao != null && blobStoreMigrationDao.isStoreLocked(existing.id())) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT,
+          "Blob store is locked by an active migration and cannot be modified");
+    }
+    if (requestedType != null && !requestedType.isBlank()) {
+      String normalizedExisting = normalizeType(existing.type());
+      String normalizedRequested = normalizeType(requestedType);
+      if (!normalizedExisting.equals(normalizedRequested)) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT,
+            "Blob store type cannot be changed from '" + existing.type() + "' to '" + requestedType + "'");
+      }
+    }
+  }
+
+  private static String normalizeType(String type) {
+    String lower = type == null ? "" : type.trim().toLowerCase(Locale.ROOT);
+    return switch (lower) {
+      case "aws-s3", "oss-native", "s3" -> "s3";
+      default -> lower;
+    };
   }
 
   @DeleteMapping("/service/rest/v1/blobstores/{name}")

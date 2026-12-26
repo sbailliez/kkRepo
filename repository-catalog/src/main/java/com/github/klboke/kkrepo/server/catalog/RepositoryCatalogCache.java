@@ -141,6 +141,19 @@ public class RepositoryCatalogCache implements PublicationPoll.Catalog {
     CacheInvalidation.afterCommit(REFRESH_RESOURCE_KEY, () -> refreshSafely("mutation"));
   }
 
+  /**
+   * Publishes a repository catalog refresh across replicas even when local catalog caching is disabled,
+   * ensuring sibling {@code RepositoryRuntimeRegistry} caches drop stale {@code blobStoreId} entries.
+   */
+  public void broadcastRefreshAfterCommit() {
+    CacheInvalidation.beforeCommit(REFRESH_RESOURCE_KEY, this::publishRefresh);
+    CacheInvalidation.afterCommit(REFRESH_RESOURCE_KEY, () -> {
+      if (enabled) {
+        refreshSafely("migration-cutover");
+      }
+    });
+  }
+
   private void subscribeToBroadcast() {
     if (broadcaster == null || !subscribed.compareAndSet(false, true)) {
       return;

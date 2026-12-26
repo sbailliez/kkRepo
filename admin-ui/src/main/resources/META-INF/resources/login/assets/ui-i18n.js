@@ -6,7 +6,7 @@
   const LANGUAGES = ["en", "zh-CN", "fr", "de", "es", "it", "pt-BR", "nl", "pl", "ru", "uk", "ja", "ko", "tr"];
   const SUPPORTED_DEFAULT_LANGUAGES = new Set(["browser", ...LANGUAGES]);
   const DICTIONARY_BASE = "/login/assets/i18n/";
-  const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261224-cleanup-download";
+  const DICTIONARY_VERSION = document.documentElement?.dataset?.dictionaryVersion || "20261225-blob-store-migration";
   const DEFAULT_LANGUAGE = "en";
   const DEFAULT_THEME = "default";
   const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -1013,7 +1013,28 @@
     "New version {1} available. View release.": "有新版本 {1} 可更新，查看发布页面。",
     "Updated: {1}": "更新于：{1}",
     "Delete failed: {1}": "删除失败：{1}",
-    "{label}: {detail}": "{label}：{detail}"
+    "{label}: {detail}": "{label}：{detail}",
+    "Blob Store Migration": "Blob 存储迁移",
+    "Move a File blob store to S3-compatible storage online with checksum verification": "在线将 File Blob 存储迁移到兼容 S3 的对象存储并校验校验和",
+    "Source File store": "源 File 存储",
+    "Select source File store": "选择源 File 存储",
+    "Target S3 store": "目标 S3 存储",
+    "Select target S3 store": "选择目标 S3 存储",
+    "Bandwidth limit (MB/s)": "带宽限制 (MB/s)",
+    "Verify sample": "校验抽样",
+    "Backfill missing SHA-256": "回填缺失的 SHA-256",
+    "Start migration": "开始迁移",
+    "Migration jobs": "迁移任务",
+    "No blob-store migration jobs yet": "暂无 Blob 存储迁移任务",
+    "Remaining source live": "源端剩余活跃 Blob",
+    "Active source uploads": "源端活跃上传",
+    "Rollback migration": "回滚迁移",
+    "Clean up source files": "清理源文件",
+    "Blob-store migration started": "Blob 存储迁移已启动",
+    "This switches all repositories on the source File store to the target S3 store and begins copying existing blobs online. Source files remain intact until cleanup.": "此操作会将源 File 存储上的所有仓库切换至目标 S3 存储，并开始在线复制现有 Blob。清理前会保留所有源文件。",
+    "This switches repositories and migrated blobs back to the source File store. Blobs uploaded after cutover remain readable in S3.": "此操作会将仓库和已迁移的 Blob 切回源 File 存储。切换后上传的新 Blob 仍可在 S3 中读取。",
+    "After cleanup, quick rollback is no longer possible and database backups from before migration are unusable. Delete verified source files now?": "清理后将无法快速回滚，迁移前的数据库备份也将不可用。现在删除已校验的源文件吗？",
+
   };
 
   const prefixTranslations = [

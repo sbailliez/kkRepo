@@ -104,6 +104,37 @@ class DockerUploadCleanupWorkerTest {
     verify(uploadDao, never()).deleteSession("upload-1");
   }
 
+  @Test
+  void cleanupDeletesEachChunkFromItsRecordedBlobStore() {
+    DockerUploadDao uploadDao = mock(DockerUploadDao.class);
+    RepositoryRuntimeRegistry runtimeRegistry = mock(RepositoryRuntimeRegistry.class);
+    BlobStorageRegistry blobStorageRegistry = mock(BlobStorageRegistry.class);
+    BlobStorage oldFileStorage = mock(BlobStorage.class);
+    BlobStorage newS3Storage = mock(BlobStorage.class);
+    RepositoryRuntime runtime = hostedRuntime();
+    DockerUploadChunkRecord oldChunk = new DockerUploadChunkRecord(
+        1L, "upload-1", 10L, 0, 0L, 2L,
+        "blob://file-store/docker/uploads/upload-1/0", "docker/uploads/upload-1/0",
+        "a".repeat(64), 3, Instant.now());
+    DockerUploadChunkRecord newChunk = new DockerUploadChunkRecord(
+        2L, "upload-1", 20L, 1, 3L, 5L,
+        "blob://s3-bucket/docker/uploads/upload-1/1", "docker/uploads/upload-1/1",
+        "b".repeat(64), 3, Instant.now());
+    when(uploadDao.claimTerminalSessions(any(), anyString(), any(), eq(64)))
+        .thenReturn(List.of(session(runtime, "CANCELLED")));
+    when(uploadDao.listChunks("upload-1")).thenReturn(List.of(oldChunk, newChunk));
+    when(blobStorageRegistry.forBlobStoreId(10L)).thenReturn(oldFileStorage);
+    when(blobStorageRegistry.forBlobStoreId(20L)).thenReturn(newS3Storage);
+
+    new DockerUploadCleanupWorker(uploadDao, runtimeRegistry, blobStorageRegistry,
+        new RecordingTransactionManager(), true, 64, 300).cleanup();
+
+    verify(oldFileStorage).delete(any());
+    verify(newS3Storage).delete(any());
+    verify(runtimeRegistry, never()).resolveById(any(long.class));
+    verify(uploadDao).deleteSession("upload-1");
+  }
+
   private static DockerUploadSessionRecord session(RepositoryRuntime runtime, String status) {
     Instant now = Instant.now();
     return new DockerUploadSessionRecord(

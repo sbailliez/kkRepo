@@ -902,6 +902,44 @@ public final class MySqlDatabaseDialect implements DatabaseDialect {
     }
 
     @Override
+    public String leaseExpiry() {
+      return "TIMESTAMPADD(SECOND, ?, " + leaseNow() + ")";
+    }
+
+    @Override
+    public String enqueueBlobStoreMigrationItemsSql() {
+      return """
+          INSERT INTO blob_store_migration_item
+            (job_id, asset_blob_id, source_blob_store_id, source_blob_ref, source_object_key,
+             source_object_key_hash, target_blob_store_id, sha256, size, status, created_at, updated_at)
+          SELECT ?, b.id, b.blob_store_id, b.blob_ref, b.object_key,
+                 b.object_key_hash, ?, b.sha256, b.size, 'PENDING', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)
+          FROM asset_blob b
+          WHERE b.blob_store_id = ?
+            AND b.deleted_at IS NULL
+            AND b.id > ?
+          ORDER BY b.id
+          LIMIT ?
+          ON DUPLICATE KEY UPDATE job_id = blob_store_migration_item.job_id
+          """;
+    }
+
+    @Override
+    public String upsertBlobStoreMigrationNodeSql() {
+      return """
+          INSERT INTO blob_store_migration_node
+            (node_id, app_version, schema_version, last_heartbeat_at, probe_results_json, updated_at)
+          VALUES (?, ?, ?, UTC_TIMESTAMP(3), ?, UTC_TIMESTAMP(3))
+          ON DUPLICATE KEY UPDATE
+            app_version = VALUES(app_version),
+            schema_version = VALUES(schema_version),
+            last_heartbeat_at = UTC_TIMESTAMP(3),
+            probe_results_json = VALUES(probe_results_json),
+            updated_at = UTC_TIMESTAMP(3)
+          """;
+    }
+
+    @Override
     public void upsertDiscoveredAssets(JdbcOperations jdbc, List<DiscoveredAsset> assets) {
       jdbc.batchUpdate(UPSERT_DISCOVERED_ASSET_SQL, assets, Math.min(assets.size(), 500),
           (statement, asset) -> bind(statement, asset));

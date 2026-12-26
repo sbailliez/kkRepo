@@ -466,6 +466,10 @@ public class DockerBlobStore {
     return blobStorageRegistry.forBlobStoreId(requireBlobStore(runtime));
   }
 
+  public BlobStorage storageForId(long blobStoreId) {
+    return blobStorageRegistry.forBlobStoreId(blobStoreId);
+  }
+
   public InputStream openBlob(AssetBlobRecord blob) {
     return open(blob);
   }

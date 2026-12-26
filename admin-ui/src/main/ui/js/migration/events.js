@@ -1,5 +1,13 @@
 import { bindDateTime } from "#ui-shared/date-time.js";
 import { bindRequiredFieldErrors } from "../controls/fields.js";
+import {
+  closeConfirmDialog,
+  confirmPendingAction,
+  handleBlobStoreMigrationTableClick,
+  loadBlobStoreMigrationJobs,
+  requestStartBlobStoreMigration,
+  runBlobStorePreflight,
+} from "./blob-store.js";
 import { nexusMigrationRequiredFields, runNexusMigration, runNexusMigrationPreflight } from "./nexus.js";
 import {
   continueRepositoryDataMetadataMigration,
@@ -29,4 +37,10 @@ export function bindMigrationEvents() {
   document.getElementById("repository-data-migration-packages-button").addEventListener("click", startRepositoryDataPackageMigration);
   document.getElementById("repository-data-migration-retry-failed-button").addEventListener("click", retryRepositoryDataFailedPackages);
   document.getElementById("repository-data-migration-refresh-button").addEventListener("click", loadRepositoryDataMigrationJobs);
+  document.getElementById("bsm-preflight-button").addEventListener("click", runBlobStorePreflight);
+  document.getElementById("bsm-start-button").addEventListener("click", requestStartBlobStoreMigration);
+  document.getElementById("bsm-refresh-button").addEventListener("click", loadBlobStoreMigrationJobs);
+  document.getElementById("bsm-jobs-body").addEventListener("click", handleBlobStoreMigrationTableClick);
+  document.getElementById("bsm-confirm-cancel").addEventListener("click", closeConfirmDialog);
+  document.getElementById("bsm-confirm-ok").addEventListener("click", confirmPendingAction);
 }

@@ -105,6 +105,14 @@ public final class OssNativeBlobStorage implements BlobStorage {
           .metadata(Map.of("sha256", target.sha256())).body(BinaryData.fromBytes(new byte[0])).build()));
       return digests;
     }
+    if (target.size() <= com.github.klboke.kkrepo.core.VerifiedBlobReader.PART_BYTES) {
+      byte[] part = reader.nextPart();
+      var digests = reader.finish();
+      clients.call(c -> c.putObject(PutObjectRequest.newBuilder().bucket(target.bucket()).key(target.objectKey())
+          .contentLength(part.length).metadata(Map.of("sha256", target.sha256()))
+          .body(BinaryData.fromBytes(part)).build()));
+      return digests;
+    }
     String uploadId = clients.call(c -> c.initiateMultipartUpload(InitiateMultipartUploadRequest.newBuilder()
         .bucket(target.bucket()).key(target.objectKey()).metadata(Map.of("sha256", target.sha256()))
         .build())).initiateMultipartUpload().uploadId();

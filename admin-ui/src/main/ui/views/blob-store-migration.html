@@ -1,0 +1,85 @@
+        <section class="view" id="blob-store-migration-view">
+          <div class="page-heading">
+            <span class="heading-icon"><span class="lucide-icon icon-arrow-left-right" aria-hidden="true"></span></span>
+            <h1>Blob Store Migration</h1>
+            <span class="heading-copy">Move a File blob store to S3-compatible storage online with checksum verification</span>
+          </div>
+          <form class="blobstore-form" id="blob-store-migration-form" novalidate>
+            <div class="form-grid">
+              <label><span>Source File store <span class="required-mark">*</span></span>
+                <kk-picker><select id="bsm-source-store" required hidden>
+                  <option value="">Select source File store</option>
+                </select></kk-picker>
+              </label>
+              <label><span>Target S3 store <span class="required-mark">*</span></span>
+                <kk-picker><select id="bsm-target-store" required hidden>
+                  <option value="">Select target S3 store</option>
+                </select></kk-picker>
+              </label>
+              <label><span>Concurrency</span>
+                <input id="bsm-concurrency" type="number" min="1" max="32" value="4">
+              </label>
+              <label><span>Bandwidth limit (MB/s)</span>
+                <input id="bsm-bandwidth-mb" type="number" min="0" step="1" value="0">
+              </label>
+              <label><span>Verify sample</span>
+                <kk-picker><select id="bsm-verify-sample" hidden>
+                  <option value="100">100%</option>
+                  <option value="25">25%</option>
+                  <option value="10">10%</option>
+                  <option value="5">5%</option>
+                  <option value="1">1%</option>
+                </select></kk-picker>
+              </label>
+              <label class="checkbox-field">
+                <input id="bsm-backfill-sha256" type="checkbox">
+                <span>Backfill missing SHA-256</span>
+              </label>
+            </div>
+            <div class="form-actions">
+              <button class="create-button secondary" id="bsm-preflight-button" type="button">Run preflight</button>
+              <button class="create-button" id="bsm-start-button" type="button">Start migration</button>
+              <button class="create-button secondary" id="bsm-refresh-button" type="button">Refresh jobs</button>
+            </div>
+          </form>
+
+          <div class="migration-result" id="bsm-preflight-result" hidden></div>
+
+          <section class="panel" id="bsm-jobs-panel">
+            <div class="panel-header">
+              <h2>Migration jobs</h2>
+            </div>
+            <div class="nx-table-frame">
+              <table class="nx-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Source</th>
+                    <th>Target</th>
+                    <th>Status</th>
+                    <th>Phase</th>
+                    <th>Progress</th>
+                    <th>Failed</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="bsm-jobs-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <div class="migration-result" id="bsm-detail-panel" hidden></div>
+
+          <dialog class="proxy-settings-dialog" id="bsm-confirm-dialog" aria-labelledby="bsm-confirm-title">
+            <div class="proxy-dialog-header">
+              <h2 id="bsm-confirm-title">Confirm action</h2>
+            </div>
+            <div class="proxy-dialog-body">
+              <p id="bsm-confirm-message"></p>
+            </div>
+            <div class="proxy-dialog-footer">
+              <button type="button" class="create-button secondary" id="bsm-confirm-cancel">Cancel</button>
+              <button type="button" class="create-button" id="bsm-confirm-ok">Confirm</button>
+            </div>
+          </dialog>
+        </section>

@@ -18,6 +18,8 @@ public interface PersistenceStores extends AutoCloseable {
 
   BlobStoreDao blobStores();
 
+  BlobStoreMigrationDao blobStoreMigrations();
+
   BrowseNodeDao browseNodes();
 
   CacheVersionDao cacheVersions();

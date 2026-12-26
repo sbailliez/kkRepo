@@ -126,7 +126,6 @@ class BlobGarbageCollectionWorker {
   private void collectOne(AssetBlobRecord blob) {
     Timer.Sample itemSample = metrics.startTimer();
     try {
-      BlobStorage storage = blobStorageRegistry.forBlobStoreId(blob.blobStoreId());
       long[] deletedBytes = {0};
       transactionTemplate.executeWithoutResult(status -> {
         assetDao.lockDeletedBlobById(blob.id()).ifPresent(locked -> {
@@ -137,6 +136,9 @@ class BlobGarbageCollectionWorker {
             return;
           }
           if (!assetDao.hasLiveBlobForObjectKeyHash(locked.blobStoreId(), locked.objectKeyHash())) {
+            // Resolve storage after locking the row so a concurrent store relocation cannot
+            // cause us to delete from the wrong backend.
+            BlobStorage storage = blobStorageRegistry.forBlobStoreId(locked.blobStoreId());
             storage.delete(BlobReferenceCodec.reference(
                 locked.blobRef(), locked.objectKey(), locked.sha256(), locked.size()));
             deletedBytes[0] = Math.max(0, locked.size());

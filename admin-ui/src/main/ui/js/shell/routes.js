@@ -6,6 +6,7 @@ import * as routingRules from "../routing-rules.js";
 import * as contentSelectors from "../content-selectors.js";
 import { loadAuditLogs } from "../audit/log.js";
 import { loadCleanupPolicies, selectCleanupTab } from "../cleanup/policies.js";
+import { enterBlobStoreMigration, leaveBlobStoreMigration } from "../migration/blob-store.js";
 import { enterRepositoryDataMigration, leaveRepositoryDataMigration } from "../migration/repository-data.js";
 import { loadDockerOperations } from "../repositories/docker.js";
 import { loadRepositories } from "../repositories/list.js";
@@ -175,6 +176,11 @@ const adminViews = {
   "ohpm-import": {
     hash: "#admin/migration/ohpm",
     enter: () => ohpmImport.load(),
+  },
+  "blob-store-migration": {
+    hash: "#admin/migration/blob-store",
+    enter: () => enterBlobStoreMigration(),
+    leave: () => leaveBlobStoreMigration(),
   },
 };
 

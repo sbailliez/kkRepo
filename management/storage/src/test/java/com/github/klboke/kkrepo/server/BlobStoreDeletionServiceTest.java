@@ -75,7 +75,8 @@ class BlobStoreDeletionServiceTest {
         NOT_FOUND, HttpStatus.NOT_FOUND,
         REPOSITORY_IN_USE, HttpStatus.CONFLICT,
         BLOBS_REMAIN, HttpStatus.CONFLICT,
-        UPLOADS_IN_PROGRESS, HttpStatus.CONFLICT).entrySet()) {
+        UPLOADS_IN_PROGRESS, HttpStatus.CONFLICT,
+        DeleteResult.MIGRATION_IN_PROGRESS, HttpStatus.CONFLICT).entrySet()) {
       when(dao.deleteEmptyById(7)).thenReturn(entry.getKey());
       ResponseStatusException error = assertThrows(ResponseStatusException.class,
           () -> service.deleteEmpty(7));

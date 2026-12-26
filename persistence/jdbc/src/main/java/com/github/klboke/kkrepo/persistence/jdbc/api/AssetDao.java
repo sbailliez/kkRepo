@@ -286,6 +286,51 @@ public interface AssetDao {
 
   boolean hasLiveBlobForObjectKeyHash(long blobStoreId, byte[] objectKeyHash);
 
+  /** Checks whether ANY blob row (live or soft-deleted) still references the object key in a store. */
+  default boolean hasAnyBlobForObjectKeyHash(long blobStoreId, byte[] objectKeyHash) {
+    return hasLiveBlobForObjectKeyHash(blobStoreId, objectKeyHash);
+  }
+
+  /** Returns a stable keyset page of live asset_blob rows for a blob store. */
+  default List<AssetBlobRecord> listLiveBlobsPageByStore(long blobStoreId, long afterBlobId, int limit) {
+    return List.of();
+  }
+
+  /** Summarizes blob store contents for preflight and verification reports. */
+  default BlobStoreBlobStats summarizeBlobsByStore(long blobStoreId, long maxVerifiedBytes) {
+    return new BlobStoreBlobStats(0, 0, 0, 0, 0, 0);
+  }
+
+  /**
+   * Relocates a live asset_blob row in place while keeping asset_blob.id immutable.
+   * Succeeds only when the row is still live and at the expected store and object key hash.
+   */
+  default boolean relocateLiveBlob(
+      long blobId,
+      long expectedStoreId,
+      byte[] expectedObjectKeyHash,
+      long newStoreId,
+      String newBlobRef,
+      byte[] newBlobRefHash,
+      String newObjectKey,
+      byte[] newObjectKeyHash,
+      String resolvedSha256) {
+    throw new UnsupportedOperationException("relocateLiveBlob is not implemented");
+  }
+
+  /** Returns distinct repository IDs whose assets reference the supplied blob ID. */
+  default List<Long> findRepositoryIdsReferencingBlob(long blobId) {
+    return List.of();
+  }
+
+  record BlobStoreBlobStats(
+      long liveBlobs,
+      long liveBytes,
+      long deletedBlobs,
+      long missingOrInvalidSha256Blobs,
+      long oversizedBlobs,
+      long nonAssetBlobs) {}
+
   List<AssetBlobRecord> claimDeletedBlobsForGc(int maxItems, Instant deletedBefore, Instant claimRetryBefore);
 
   int releaseBlobGcClaim(long assetBlobId);

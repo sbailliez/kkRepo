@@ -135,7 +135,7 @@ When the kkRepo team migrated its own repositories, it kept the original domain.
 | Repositories and clients | [Format guides](docs/en/repository-guides/README.md) · [Client examples](docs/en/client-recipes.md) · [Set up a private Maven repository](docs/en/blog/setup-maven-private-repository-with-kkrepo.md) |
 | Migrating from Nexus | [Scope and prerequisites](docs/en/nexus-migration-guide.md) · [Migration playbook](docs/en/migration-playbook.md) |
 | Deployment and operations | [Build and deployment](docs/en/build-deployment-guide.md) · [Production hardening](docs/en/production-hardening.md) · [Nginx reverse proxy](docs/en/nginx-reverse-proxy.md) · [Monitoring](docs/en/monitoring-observability-guide.md) · [Backup and restore](docs/en/backup-restore.md) |
-| Access and artifact management | [Security model](docs/en/security-model.md) · [Content selectors](docs/en/content-selectors.md) · [Artifact scanning](docs/en/artifact-scanning-guide.md) · [Cleanup policies](docs/en/cleanup-policy-guide.md) · [Storage usage](docs/en/admin-storage-usage.md) |
+| Access and artifact management | [Security model](docs/en/security-model.md) · [Content selectors](docs/en/content-selectors.md) · [Artifact scanning](docs/en/artifact-scanning-guide.md) · [Cleanup policies](docs/en/cleanup-policy-guide.md) · [Storage usage](docs/en/admin-storage-usage.md) · [Blob store migration](docs/en/blob-store-migration.md) |
 | Troubleshooting and development | [FAQ](docs/en/faq.md) · [Troubleshooting](docs/en/troubleshooting.md) · [Development guide](docs/en/development-guide.md) |
 
 ## Roadmap

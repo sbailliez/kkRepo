@@ -47,6 +47,7 @@ public class JdbcDockerUploadDao implements com.github.klboke.kkrepo.persistence
     this.chunkMapper = (rs, rowNum) -> new DockerUploadChunkRecord(
         rs.getLong("id"),
         rs.getString("session_uuid"),
+        com.github.klboke.kkrepo.persistence.jdbc.internal.support.JdbcRows.nullableLong(rs, "blob_store_id"),
         rs.getInt("chunk_index"),
         rs.getLong("start_offset"),
         rs.getLong("end_offset"),
@@ -100,6 +101,7 @@ public class JdbcDockerUploadDao implements com.github.klboke.kkrepo.persistence
   @Transactional(propagation = Propagation.MANDATORY)
   public void appendChunk(
       String uuid,
+      Long blobStoreId,
       int chunkIndex,
       long startOffset,
       long endOffset,
@@ -110,9 +112,9 @@ public class JdbcDockerUploadDao implements com.github.klboke.kkrepo.persistence
       long nextOffset) {
     jdbcTemplate.update("""
         INSERT INTO docker_upload_chunk
-          (session_uuid, chunk_index, start_offset, end_offset, blob_ref, object_key, sha256, size)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, uuid, chunkIndex, startOffset, endOffset, blobRef, objectKey, sha256, size);
+          (session_uuid, blob_store_id, chunk_index, start_offset, end_offset, blob_ref, object_key, sha256, size)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, uuid, blobStoreId, chunkIndex, startOffset, endOffset, blobRef, objectKey, sha256, size);
     // Only the PATCH writer knows whether its lost-ack cleanup protects live blobs.
     // Sessions started by new replicas may still be appended by old replicas.
     if (chunkIndex == 0 && size > 0) {

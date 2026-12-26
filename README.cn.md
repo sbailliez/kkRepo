@@ -135,7 +135,7 @@ kkRepo 团队迁移自己的制品仓库时保留了原域名，切换后 CI 继
 | 仓库与客户端 | [各格式使用指南](docs/zh/repository-guides/README.md) · [客户端配置示例](docs/zh/client-recipes.md) · [搭建 Maven 私服](docs/zh/blog/setup-maven-private-repository-with-kkrepo.md) |
 | 从 Nexus 迁移 | [支持范围与前置条件](docs/zh/nexus-migration-guide.md) · [迁移实战手册](docs/zh/migration-playbook.md) |
 | 部署与运维 | [构建与部署](docs/zh/build-deployment-guide.md) · [生产加固](docs/zh/production-hardening.md) · [Nginx 反向代理](docs/zh/nginx-reverse-proxy.md) · [监控](docs/zh/monitoring-observability-guide.md) · [备份与恢复](docs/zh/backup-restore.md) |
-| 权限与制品治理 | [安全模型](docs/zh/security-model.md) · [内容选择器](docs/zh/content-selectors.md) · [制品扫描](docs/zh/artifact-scanning-guide.md) · [清理策略](docs/zh/cleanup-policy-guide.md) · [存储用量](docs/zh/admin-storage-usage.md) |
+| 权限与制品治理 | [安全模型](docs/zh/security-model.md) · [内容选择器](docs/zh/content-selectors.md) · [制品扫描](docs/zh/artifact-scanning-guide.md) · [清理策略](docs/zh/cleanup-policy-guide.md) · [存储用量](docs/zh/admin-storage-usage.md) · [Blob Store 迁移](docs/zh/blob-store-migration.md) |
 | 排障与开发 | [常见问题](docs/zh/faq.md) · [故障排查](docs/zh/troubleshooting.md) · [开发指南](docs/zh/development-guide.md) |
 
 ## 路线图

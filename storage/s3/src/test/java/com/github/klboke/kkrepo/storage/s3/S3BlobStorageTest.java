@@ -85,6 +85,28 @@ class S3BlobStorageTest {
   }
 
   @Test
+  void verifiedSmallObjectUsesSinglePutObjectAndVerifiesSha256() throws Exception {
+    S3Client client = mock(S3Client.class);
+    S3BlobStorage storage = new S3BlobStorage(client, config(1));
+    byte[] bytes = "small-verified-blob".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+    var target = storage.prepareVerifiedUpload("migration-1", sha, bytes.length);
+
+    var result = storage.uploadVerified(target, new ByteArrayInputStream(bytes),
+        id -> org.junit.jupiter.api.Assertions.fail("Small object must not start multipart upload"));
+    assertEquals(sha, result.sha256());
+    verify(client).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    verify(client, never()).createMultipartUpload(any(CreateMultipartUploadRequest.class));
+
+    org.mockito.Mockito.clearInvocations(client);
+    var bad = storage.prepareVerifiedUpload("migration-1", "0".repeat(64), bytes.length);
+    assertThrows(com.github.klboke.kkrepo.core.BlobIntegrityException.class,
+        () -> storage.uploadVerified(bad, new ByteArrayInputStream(bytes), id -> {}));
+    verify(client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    storage.close();
+  }
+
+  @Test
   void verifiedEmptyObjectsAndCrashRecoveryNeverDeleteAnotherAttempt() {
     S3Client client = mock(S3Client.class);
     var storage = new S3BlobStorage(client, config(1));

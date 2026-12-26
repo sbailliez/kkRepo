@@ -60,6 +60,8 @@ public class BlobStoreDeletionService {
           "Blob store still has registered blobs, including pending deletions");
       case UPLOADS_IN_PROGRESS -> throw new ResponseStatusException(HttpStatus.CONFLICT,
           "Blob store still has upload sessions");
+      case MIGRATION_IN_PROGRESS -> throw new ResponseStatusException(HttpStatus.CONFLICT,
+          "Blob store is locked by an active blob-store migration");
     }
   }
 }

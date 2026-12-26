@@ -223,6 +223,10 @@ public class SecurityManagementFilter extends OncePerRequestFilter {
   }
 
   private Optional<String> internalBlobStorePermission(String method, String uri) {
+    if (uri.equals("/internal/blob-stores/migrations")
+        || uri.startsWith("/internal/blob-stores/migrations/")) {
+      return Optional.of("nexus:*");
+    }
     if ("POST".equals(method) && uri.matches("/internal/blob-stores/[^/]+/check")) {
       return Optional.of("nexus:blobstores:update");
     }

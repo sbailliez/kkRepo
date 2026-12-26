@@ -340,8 +340,8 @@ class RawAssetWriter {
       ComponentRecord component,
       String browsePath,
       boolean replaceExisting) {
-    if (blob == null || blob.id() == null || blob.blobStoreId() != blobStoreId) {
-      throw new IllegalArgumentException("An existing blob from the repository blob store is required");
+    if (blob == null || blob.id() == null) {
+      throw new IllegalArgumentException("An existing blob is required");
     }
     String sha512 = blob.attributes() == null
         ? "" : String.valueOf(blob.attributes().getOrDefault("sha512", ""));
@@ -357,7 +357,7 @@ class RawAssetWriter {
         () -> persist(
             runtime, storage, blobStoreId, path, upload, contentTypeHint, Map.of(),
             createdBy, createdByIp, ComponentBinding.explicit(component), Map.of(), null,
-            browsePath, OnConflict.internal(replaceExisting)));
+            browsePath, OnConflict.internal(replaceExisting), blob.id()));
   }
 
   private Stored writeFileAtBrowsePath(
@@ -528,6 +528,28 @@ class RawAssetWriter {
       Path responseFile,
       String browsePath,
       OnConflict onConflict) {
+    return persist(
+        runtime, storage, blobStoreId, path, upload, contentTypeHint, extraBlobAttributes,
+        createdBy, createdByIp, componentBinding, extraAssetAttributes, responseFile,
+        browsePath, onConflict, null);
+  }
+
+  private Stored persist(
+      RepositoryRuntime runtime,
+      BlobStorage storage,
+      long blobStoreId,
+      String path,
+      DigestedUpload upload,
+      String contentTypeHint,
+      Map<String, ?> extraBlobAttributes,
+      String createdBy,
+      String createdByIp,
+      ComponentBinding componentBinding,
+      Map<String, ?> extraAssetAttributes,
+      Path responseFile,
+      String browsePath,
+      OnConflict onConflict,
+      Long existingBlobId) {
     com.github.klboke.kkrepo.server.proxy.ProxyCachePublication.check(runtime, path);
     Instant now = Instant.now();
     String contentType = contentTypeHint == null || contentTypeHint.isBlank()
@@ -578,27 +600,35 @@ class RawAssetWriter {
         if (value != null && value != verification) blobAttrs.put(key, value);
       });
     }
-    AssetBlobRecord persistedBlob = reusableBlob(blobStoreId, digests.sha256(), digests.size(), extraBlobAttributes)
-        .orElse(null);
-    if (persistedBlob == null) {
-      AssetBlobRecord blobRecord = new AssetBlobRecord(
-          null,
-          blobStoreId,
-          blobRef,
-          PersistenceHashes.blobRefHash(blobRef),
-          ref.objectKey(),
-          PersistenceHashes.objectKeyHash(ref.objectKey()),
-          digests.sha1(),
-          digests.sha256(),
-          digests.md5(),
-          digests.size(),
-          contentType,
-          createdBy,
-          createdByIp,
-          now,
-          now,
-          blobAttrs);
-      persistedBlob = assetDao.insertBlobOrFindExisting(blobRecord);
+    AssetBlobRecord persistedBlob;
+    if (existingBlobId != null) {
+      // Linking an existing blob by ID supports mixed-store repositories (e.g., during blob-store migration)
+      // without duplicating or mis-attributing blobStoreId to the target store.
+      persistedBlob = assetDao.lockLiveBlobById(existingBlobId)
+          .orElseThrow(() -> new IllegalStateException("Existing blob is no longer live: " + existingBlobId));
+    } else {
+      persistedBlob = reusableBlob(blobStoreId, digests.sha256(), digests.size(), extraBlobAttributes)
+          .orElse(null);
+      if (persistedBlob == null) {
+        AssetBlobRecord blobRecord = new AssetBlobRecord(
+            null,
+            blobStoreId,
+            blobRef,
+            PersistenceHashes.blobRefHash(blobRef),
+            ref.objectKey(),
+            PersistenceHashes.objectKeyHash(ref.objectKey()),
+            digests.sha1(),
+            digests.sha256(),
+            digests.md5(),
+            digests.size(),
+            contentType,
+            createdBy,
+            createdByIp,
+            now,
+            now,
+            blobAttrs);
+        persistedBlob = assetDao.insertBlobOrFindExisting(blobRecord);
+      }
     }
     long blobId = persistedBlob.id();
     Map<String, Object> mergedBlobAttributes = new LinkedHashMap<>(persistedBlob.attributes());

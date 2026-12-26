@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
@@ -341,6 +342,54 @@ public class JdbcRepositoryDao implements com.github.klboke.kkrepo.persistence.j
         "SELECT name FROM repository WHERE blob_store_id = ? ORDER BY name",
         String.class,
         blobStoreId);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<Long> switchBlobStore(long fromBlobStoreId, long toBlobStoreId) {
+    List<Long> ids = jdbcTemplate.queryForList(
+        "SELECT id FROM repository WHERE blob_store_id = ? ORDER BY id FOR UPDATE",
+        Long.class,
+        fromBlobStoreId);
+    if (ids.isEmpty()) {
+      return List.of();
+    }
+    jdbcTemplate.update(
+        "UPDATE repository SET blob_store_id = ? WHERE blob_store_id = ?",
+        toBlobStoreId,
+        fromBlobStoreId);
+    return ids;
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public int switchBlobStoreForIds(
+      java.util.Collection<Long> repositoryIds, long expectedBlobStoreId, long targetBlobStoreId) {
+    if (repositoryIds == null || repositoryIds.isEmpty()) {
+      return 0;
+    }
+    List<Long> sorted = repositoryIds.stream().filter(java.util.Objects::nonNull).distinct().sorted().toList();
+    if (sorted.isEmpty()) {
+      return 0;
+    }
+    int updated = 0;
+    for (int offset = 0; offset < sorted.size(); offset += 500) {
+      List<Long> batch = sorted.subList(offset, Math.min(offset + 500, sorted.size()));
+      String placeholders = String.join(",", java.util.Collections.nCopies(batch.size(), "?"));
+      List<Object> lockArgs = new ArrayList<>(batch);
+      jdbcTemplate.queryForList(
+          "SELECT id FROM repository WHERE id IN (%s) ORDER BY id FOR UPDATE".formatted(placeholders),
+          Long.class,
+          lockArgs.toArray());
+      List<Object> updateArgs = new ArrayList<>();
+      updateArgs.add(targetBlobStoreId);
+      updateArgs.add(expectedBlobStoreId);
+      updateArgs.addAll(batch);
+      updated += jdbcTemplate.update(
+          "UPDATE repository SET blob_store_id = ? WHERE blob_store_id = ? AND id IN (%s)".formatted(placeholders),
+          updateArgs.toArray());
+    }
+    return updated;
   }
 
   @Override

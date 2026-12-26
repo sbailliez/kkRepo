@@ -169,6 +169,33 @@ class BlobGarbageCollectionWorkerTest {
     verify(assetDao, never()).hardDeleteBlobByIdIfDeleted(13L);
   }
 
+  @Test
+  void resolvesStorageFromLockedRowAfterConcurrentStoreRelocation() {
+    AssetDao assetDao = mock(AssetDao.class);
+    BlobReferenceDao blobReferences = mock(BlobReferenceDao.class);
+    MaintenanceCursorDao cursorDao = mock(MaintenanceCursorDao.class);
+    BlobStorageRegistry storageRegistry = mock(BlobStorageRegistry.class);
+    BlobStorage oldFileStorage = mock(BlobStorage.class);
+    BlobStorage newS3Storage = mock(BlobStorage.class);
+    AssetBlobRecord claimedOnFile = blob(15L);
+    Instant now = Instant.now();
+    AssetBlobRecord lockedOnS3 = new AssetBlobRecord(
+        15L, 9L, "blob://s3-bucket/key-15", new byte[32], "key-15", new byte[32],
+        "sha1", "sha256", "md5", 42, "application/octet-stream", "u", "127.0.0.1", now, now, Map.of());
+    stubLockedReconcile(cursorDao);
+    when(assetDao.claimDeletedBlobsForGc(anyInt(), any(), any())).thenReturn(List.of(claimedOnFile));
+    when(assetDao.lockDeletedBlobById(15L)).thenReturn(Optional.of(lockedOnS3));
+    when(assetDao.hasLiveBlobForObjectKeyHash(9L, lockedOnS3.objectKeyHash())).thenReturn(false);
+    when(storageRegistry.forBlobStoreId(3L)).thenReturn(oldFileStorage);
+    when(storageRegistry.forBlobStoreId(9L)).thenReturn(newS3Storage);
+
+    worker(assetDao, blobReferences, cursorDao, storageRegistry, true, new SimpleMeterRegistry()).drain();
+
+    verify(oldFileStorage, never()).delete(any());
+    verify(newS3Storage).delete(any());
+    verify(assetDao).hardDeleteBlobByIdIfDeleted(15L);
+  }
+
   private static void stubLockedReconcile(MaintenanceCursorDao cursorDao) {
     when(cursorDao.tryLockLastSeenId(MaintenanceCursorDao.BLOB_UNREFERENCED_RECONCILE))
         .thenReturn(OptionalLong.empty());

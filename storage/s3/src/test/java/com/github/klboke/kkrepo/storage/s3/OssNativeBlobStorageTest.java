@@ -78,6 +78,28 @@ class OssNativeBlobStorageTest {
   }
 
   @Test
+  void verifiedSmallObjectUsesSinglePutObjectAndVerifiesSha256() throws Exception {
+    OSSClient client = mock(OSSClient.class);
+    OssNativeBlobStorage storage = new OssNativeBlobStorage(client, config(1));
+    byte[] bytes = "small-verified-oss".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+    var target = storage.prepareVerifiedUpload("migration-1", sha, bytes.length);
+
+    var result = storage.uploadVerified(target, new ByteArrayInputStream(bytes),
+        id -> org.junit.jupiter.api.Assertions.fail("Small object must not start multipart upload"));
+    assertEquals(sha, result.sha256());
+    verify(client).putObject(any(PutObjectRequest.class));
+    verify(client, never()).initiateMultipartUpload(any(InitiateMultipartUploadRequest.class));
+
+    org.mockito.Mockito.clearInvocations(client);
+    var bad = storage.prepareVerifiedUpload("migration-1", "0".repeat(64), bytes.length);
+    assertThrows(com.github.klboke.kkrepo.core.BlobIntegrityException.class,
+        () -> storage.uploadVerified(bad, new ByteArrayInputStream(bytes), id -> {}));
+    verify(client, never()).putObject(any(PutObjectRequest.class));
+    storage.close();
+  }
+
+  @Test
   void verifiedEmptyObjectsAndCrashRecoveryUseExactAttemptKeys() {
     OSSClient client = mock(OSSClient.class);
     var storage = new OssNativeBlobStorage(client, config(1));

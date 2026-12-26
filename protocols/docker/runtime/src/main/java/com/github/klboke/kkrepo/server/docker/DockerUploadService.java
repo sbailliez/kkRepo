@@ -189,12 +189,12 @@ public class DockerUploadService {
     List<DockerUploadChunkRecord> chunks = snapshot.chunks();
     if (extra != null) {
       chunks = new ArrayList<>(chunks);
-      chunks.add(new DockerUploadChunkRecord(0L, uuid, snapshot.chunkIndex(), snapshot.offset(),
+      chunks.add(new DockerUploadChunkRecord(0L, uuid, extra.blobStoreId(), snapshot.chunkIndex(), snapshot.offset(),
           snapshot.offset() + Math.max(0, extra.size() - 1), extra.blobRef(), extra.objectKey(),
           extra.sha256(), extra.size(), Instant.now()));
     }
     long size = sizedBody ? snapshot.offset() + finalChunkLength : totalChunkSize(chunks);
-    var candidate = snapshot.promotableChunk(finalChunkLength, expectedDigest);
+    var candidate = snapshot.promotableChunk(runtime.blobStoreId(), finalChunkLength, expectedDigest);
     BlobReference staged = candidate == null ? null : BlobReferenceCodec.reference(
         candidate.blobRef(), candidate.objectKey(), candidate.sha256(), candidate.size());
     try (InputStream in = completionStream(runtime, chunks, sizedBody ? finalChunk : null)) {
@@ -254,7 +254,7 @@ public class DockerUploadService {
 
   private void appendChunk(String uuid, UploadSnapshot snapshot, ChunkUpload chunk) {
     long start = snapshot.offset();
-    uploadDao.appendChunk(uuid, snapshot.chunkIndex(), start, start + Math.max(0, chunk.size() - 1),
+    uploadDao.appendChunk(uuid, chunk.blobStoreId(), snapshot.chunkIndex(), start, start + Math.max(0, chunk.size() - 1),
         chunk.blobRef(), chunk.objectKey(), chunk.sha256(), chunk.size(), start + chunk.size());
   }
 
@@ -265,8 +265,13 @@ public class DockerUploadService {
           uploadDao.lockSession(uuid).isPresent() && uploadDao.listChunks(uuid).stream()
               .anyMatch(row -> chunk.objectKey().equals(row.objectKey())));
       if (registered) return;
-      blobStore.discardUnregisteredChunk(runtime, BlobReferenceCodec.reference(
-          chunk.blobRef(), chunk.objectKey(), chunk.sha256(), chunk.size()));
+      BlobReference ref = BlobReferenceCodec.reference(
+          chunk.blobRef(), chunk.objectKey(), chunk.sha256(), chunk.size());
+      if (chunk.blobStoreId() != null && !Objects.equals(chunk.blobStoreId(), runtime.blobStoreId())) {
+        blobStore.storageForId(chunk.blobStoreId()).delete(ref);
+      } else {
+        blobStore.discardUnregisteredChunk(runtime, ref);
+      }
     } catch (RuntimeException cleanup) {
       log.warn("Failed cleaning unpublished Docker chunk uuid={} objectKey={}", uuid, chunk.objectKey(), cleanup);
     }
@@ -280,12 +285,15 @@ public class DockerUploadService {
 
   private record UploadSnapshot(
       long offset, int chunkIndex, String promotableKey, List<DockerUploadChunkRecord> chunks) {
-    DockerUploadChunkRecord promotableChunk(Long finalLength, DockerDigest digest) {
+    DockerUploadChunkRecord promotableChunk(Long targetBlobStoreId, Long finalLength, DockerDigest digest) {
       if (finalLength == null || finalLength != 0 || chunkIndex != 1 || chunks.size() != 1
           || promotableKey == null || !digest.isSha256()) {
         return null;
       }
       var chunk = chunks.getFirst();
+      if (chunk.blobStoreId() == null || !chunk.blobStoreId().equals(targetBlobStoreId)) {
+        return null;
+      }
       if (chunk.id() == null || chunk.blobRef() == null || !promotableKey.equals(chunk.objectKey())
           || chunk.chunkIndex() != 0 || chunk.startOffset() != 0 || chunk.size() <= 0
           || chunk.size() != offset || chunk.endOffset() != offset - 1 || !digest.hex().equals(chunk.sha256())) {
@@ -338,7 +346,7 @@ public class DockerUploadService {
       }
       String digestHex = HexFormat.of().formatHex(sha256.digest());
       BlobReference ref = storage.putFile(runtime.name(), uploadChunkPath(uuid, chunkIndex), temp, digestHex);
-      return new ChunkUpload(BlobReferenceCodec.format(ref), ref.objectKey(), digestHex, written);
+      return new ChunkUpload(runtime.blobStoreId(), BlobReferenceCodec.format(ref), ref.objectKey(), digestHex, written);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     } catch (NoSuchAlgorithmException e) {
@@ -351,7 +359,7 @@ public class DockerUploadService {
   private InputStream completionStream(
       RepositoryRuntime runtime, List<DockerUploadChunkRecord> chunks, InputStream tail) {
     if (tail != null && chunks.isEmpty()) return tail;
-    var stored = new ChunkSequenceInputStream(blobStore.storage(runtime), chunks);
+    var stored = new ChunkSequenceInputStream(blobStore, runtime, chunks);
     return tail == null ? stored : new SequenceInputStream(stored, tail);
   }
 
@@ -445,20 +453,23 @@ public class DockerUploadService {
   public record CompleteResult(DockerDigest digest, long size) {
   }
 
-  private record ChunkUpload(String blobRef, String objectKey, String sha256, long size) {
+  private record ChunkUpload(Long blobStoreId, String blobRef, String objectKey, String sha256, long size) {
   }
 
   private record ContentRange(long start, Long end) {
   }
 
   private static final class ChunkSequenceInputStream extends InputStream {
-    private final BlobStorage storage;
+    private final DockerBlobStore blobStore;
+    private final RepositoryRuntime runtime;
     private final List<DockerUploadChunkRecord> chunks;
     private int index;
     private InputStream current;
 
-    private ChunkSequenceInputStream(BlobStorage storage, List<DockerUploadChunkRecord> chunks) {
-      this.storage = Objects.requireNonNull(storage, "storage");
+    private ChunkSequenceInputStream(
+        DockerBlobStore blobStore, RepositoryRuntime runtime, List<DockerUploadChunkRecord> chunks) {
+      this.blobStore = Objects.requireNonNull(blobStore, "blobStore");
+      this.runtime = Objects.requireNonNull(runtime, "runtime");
       this.chunks = chunks == null ? List.of() : chunks;
     }
 
@@ -499,6 +510,9 @@ public class DockerUploadService {
         return false;
       }
       DockerUploadChunkRecord chunk = chunks.get(index++);
+      BlobStorage storage = chunk.blobStoreId() != null && !Objects.equals(chunk.blobStoreId(), runtime.blobStoreId())
+          ? blobStore.storageForId(chunk.blobStoreId())
+          : blobStore.storage(runtime);
       BlobReference reference = BlobReferenceCodec.reference(
           chunk.blobRef(), chunk.objectKey(), chunk.sha256(), chunk.size());
       current = storage.get(reference)

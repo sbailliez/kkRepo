@@ -58,5 +58,16 @@ public interface RepositoryDao {
 
   List<String> findNamesUsingBlobStore(long blobStoreId);
 
+  /** Locks all repositories on fromBlobStoreId in ID order, switches them to toBlobStoreId, and returns their IDs. */
+  default List<Long> switchBlobStore(long fromBlobStoreId, long toBlobStoreId) {
+    throw new UnsupportedOperationException("switchBlobStore is not implemented");
+  }
+
+  /** Switches the supplied repositories from expectedBlobStoreId to targetBlobStoreId in ID order. */
+  default int switchBlobStoreForIds(
+      java.util.Collection<Long> repositoryIds, long expectedBlobStoreId, long targetBlobStoreId) {
+    throw new UnsupportedOperationException("switchBlobStoreForIds is not implemented");
+  }
+
   boolean hasComponents(long repositoryId);
 }

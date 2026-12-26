@@ -298,6 +298,32 @@ class RawAssetWriterTest {
   }
 
   @Test
+  void linkExistingBlobAtBrowsePathReusesCrossStoreBlobById() {
+    Fixture fixture = fixture();
+    AssetBlobRecord sourceFileBlob = new AssetBlobRecord(
+        77L, 1L, "blob://old-file/key-77", new byte[32], "key-77", new byte[32],
+        "sha1", "a".repeat(64), "md5", 10L, "application/octet-stream",
+        "admin", "127.0.0.1", Instant.now(), Instant.now(), Map.of());
+    ComponentRecord component = new ComponentRecord(
+        null, 1L, RepositoryFormat.RAW, "acme", "pkg", "1.0.0", "logical",
+        new byte[32], Map.of(), Instant.now());
+    when(fixture.assetDao.lockLiveBlobById(77L)).thenReturn(Optional.of(sourceFileBlob));
+    when(fixture.assetDao.findAssetByPath(1L, PATH)).thenReturn(Optional.empty());
+    when(fixture.componentDao.upsertReturningId(any())).thenReturn(22L);
+    when(fixture.assetDao.tryInsertAsset(any())).thenReturn(OptionalLong.of(19L));
+
+    RawAssetWriter.Stored stored = fixture.writer.linkExistingBlobAtBrowsePath(
+        runtime(), fixture.storage, 99L, PATH, sourceFileBlob, "application/octet-stream",
+        "conan", "127.0.0.1", component, "acme/pkg/1.0.0/file.tgz");
+
+    assertEquals(77L, stored.blob().id());
+    assertEquals(1L, stored.blob().blobStoreId());
+    verify(fixture.assetDao).lockLiveBlobById(77L);
+    verify(fixture.assetDao, never()).insertBlobOrFindExisting(any());
+    verify(fixture.assetDao, never()).findReusableBlobBySha256(anyLong(), anyString(), anyLong());
+  }
+
+  @Test
   void cleansUploadedBlobWhenMetadataPersistenceFails() {
     Fixture fixture = fixture();
     BlobReference uploaded = new BlobReference("bucket", "uploaded", "sha256", 4L);
@@ -479,8 +505,7 @@ class RawAssetWriterTest {
   void linksAnExistingRepositoryBlobWithoutUploadingOrHashingItAgain() {
     Fixture fixture = fixture();
     AssetBlobRecord existingBlob = blob(5L, "staging");
-    when(fixture.assetDao.findReusableBlobBySha256(1L, "sha256", 4L))
-        .thenReturn(Optional.of(existingBlob));
+    when(fixture.assetDao.lockLiveBlobById(5L)).thenReturn(Optional.of(existingBlob));
     when(fixture.assetDao.findAssetByPath(1L, PATH)).thenReturn(Optional.empty());
     when(fixture.componentDao.upsertReturningId(any())).thenReturn(77L);
     when(fixture.assetDao.tryInsertAsset(any())).thenReturn(OptionalLong.of(11L));
@@ -502,7 +527,7 @@ class RawAssetWriterTest {
   }
 
   @Test
-  void rejectsLinkingABlobOutsideTheRepositoryBlobStore() {
+  void rejectsLinkingAMissingOrUnsavedBlob() {
     Fixture fixture = fixture();
 
     assertThrows(IllegalArgumentException.class,
@@ -513,7 +538,7 @@ class RawAssetWriterTest {
         () -> fixture.writer.linkExistingBlobAtBrowsePathIfAbsent(
             runtime(), fixture.storage, 1L, PATH,
             new AssetBlobRecord(
-                5L, 2L, "blob://bucket/staging", null, "staging", null,
+                null, 2L, "blob://bucket/staging", null, "staging", null,
                 "sha1", "sha256", "md5", 4L, "application/octet-stream", "ansible", null,
                 Instant.EPOCH, Instant.EPOCH, Map.of()),
             "application/octet-stream", "ansible", null, null, PATH));

@@ -9,6 +9,7 @@ import com.github.klboke.kkrepo.persistence.jdbc.api.ArtifactChangeDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.AuthTicketDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobReferenceDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreDao;
+import com.github.klboke.kkrepo.persistence.jdbc.api.BlobStoreMigrationDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.BrowseNodeDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.CacheVersionDao;
 import com.github.klboke.kkrepo.persistence.jdbc.api.ComponentDao;
@@ -79,6 +80,7 @@ public final class JdbcPersistenceStoreFactory implements PersistenceStoreFactor
         new JdbcAuthTicketDao(jdbc),
         new JdbcBlobReferenceDao(jdbc),
         new JdbcBlobStoreDao(jdbc, json),
+        new JdbcBlobStoreMigrationDao(jdbc, json, dialect),
         new JdbcBrowseNodeDao(jdbc, dialect),
         new JdbcCacheVersionDao(jdbc, dialect),
         new JdbcComponentDao(jdbc, json, dialect),
@@ -126,6 +128,7 @@ public final class JdbcPersistenceStoreFactory implements PersistenceStoreFactor
       AuthTicketDao authTickets,
       BlobReferenceDao blobReferences,
       BlobStoreDao blobStores,
+      BlobStoreMigrationDao blobStoreMigrations,
       BrowseNodeDao browseNodes,
       CacheVersionDao cacheVersions,
       ComponentDao components,
